@@ -1,0 +1,5 @@
+"k","method","Bucharest_false_weeks","all_false_unit_weeks","recall_A"
+5,"Permutation",1,35,0
+5,"NB bootstrap",0,0,0
+1000,"Permutation",0,0,0.875
+1000,"NB bootstrap",0,0,0.875

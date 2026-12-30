@@ -1,0 +1,127 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm,top=20mm,bottom=22mm]{geometry}
+\usepackage{fontspec,booktabs,graphicx,amsmath,hyperref}
+\setmainfont{DejaVu Serif}
+\hypersetup{hidelinks,pdfauthor={Owen Chaffard},pdftitle={Spatial anomaly detection in Romania}}
+\author{Owen Chaffard}
+\title{Spatial anomaly detection in Romania}
+\date{}
+\emergencystretch=1em
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.13}
+\newcommand{\question}[1]{\par\medskip{\large\bfseries #1}\par\smallskip}
+\begin{document}
+\makeatletter
+{\LARGE\bfseries \@title}\par
+{\large \@author}\hfill 2021 case study
+\makeatother
+
+\question{1. How many anomalies survive the FDR adjustment?}
+I tested local Moran's $I$ for incidence on 20 October 2021 in 3,181 Romanian municipalities. Queen neighbours share an edge or vertex. I used row-standardised weights and compared the same permutation $p$-values before and after the 5\% Benjamini--Hochberg (BH) adjustment.
+
+\noindent\includegraphics[width=.98\linewidth]{results/permutations.png}\par
+{\small\textbf{Figure 1.} Blue bars show unadjusted counts and orange bars show BH discoveries. The left panel includes clusters. The right uses a separate scale for high values among low neighbours (HL) and the reverse (LH).\par}
+
+With 99 permutations, BH removed all 93 outlier flags. The minimum $p=1/(B+1)$ falls from 0.01 to 0.001 to 0.0001 as $B$ increases. At 99 permutations the BH cutoff $0.05j/3181$ first reaches 0.01 at rank 637. Too few tests attained that minimum, and no higher rank passed either. Finer resolution allowed 11 and then 16 outliers to pass.
+
+\question{2. Which outliers persist when the neighbours change?}
+With 9,999 permutations and BH, I found 16 outliers under Queen weights, 23 with six nearest neighbours, 71 with ten and 312 within 25 km. The last three use projected centroid distances. The 25 km band averages 27.6 neighbours, compared with 5.9 for Queen.
+
+\textbf{Ten municipalities kept the same label in all four tests.} The six HL cases were Giurgița (Dolj), Sichevița (Caraș-Severin), Boișoara (Vâlcea), Marpod (Sibiu), Viișoara (Botoșani) and Logrești (Gorj). The four LH cases were Bărbulești (Ialomița), Brestovăț (Timiș), Fundeni (Călărași) and Luncoiu de Jos (Hunedoara).
+
+\question{3. Which high--low labels disappear after smoothing?}
+Five of the nine Queen HL outliers lost that label after global empirical Bayes (EB) smoothing. I estimated counts by rounding incidence times population divided by 1,000. Raw and EB rates are per 1,000 residents.
+\begin{center}\small
+\begin{tabular}{lrrrl}
+\toprule
+Municipality (county) & Population & Raw & EB & New class \\
+\midrule
+Valea Salciei (Buzău) & 678 & 6.24 & 6.74 & Not significant \\
+Boișoara (Vâlcea) & 1,211 & 5.48 & 6.36 & Not significant \\
+Gâlgău (Sălaj) & 2,342 & 6.84 & 7.03 & Not significant \\
+Logrești (Gorj) & 2,507 & 5.30 & 5.58 & Low--Low \\
+Fântânele (Mureș) & 4,919 & 7.38 & 7.38 & Not significant \\
+\bottomrule
+\end{tabular}
+\end{center}
+Smoothing changed the neighbours' rates and raised the municipal mean from 5.23 to 5.62. Logrești illustrates why that matters. Its rate rose to 5.58 but fell below the new mean, so it switched from HL to Low--Low.
+
+\newpage
+\question{4. What does an unusual vaccination residual mean?}
+I fitted two spatial lag models by two-stage least squares with Queen weights. The first flags unusual October coverage given neighbouring uptake, demographics, socioeconomic conditions, healthcare and location. Adding May coverage (\texttt{vac\_may}) shifts the question to how much progress a municipality made given its starting point.
+
+The number with $|z|>3$ fell from 41 to 34, with only eight flagged twice. Rimetea rose from 38.80\% in May to 47.19\% in October. Accounting for its early lead reduced its residual from $+5.50$ to $-0.54$ standard deviations. Costache Negri rose from 8.36\% to 40.23\% and remained an outlier in both models.
+
+\question{5. How does overdispersion affect Bucharest?}
+I simulated 30 weeks of seasonal counts using population and EB risk. Outbreak A raised risk by 80\% in 30 municipalities near Vaslui in weeks 22--29. I also injected brief shocks in Teleorman and around Cluj-Napoca.
+
+I scanned circles of 1, 5, 10, 20, 30 and 40 municipalities over one to eight weeks. I compared each Poisson likelihood ratio with 99 simulated maxima and kept up to five non-overlapping clusters at $p\leq0.05$.
+
+\begin{center}\small
+\begin{tabular}{rlrrr}
+\toprule
+& & \multicolumn{2}{c}{False alarm unit-weeks} & \\
+\cmidrule(lr){3-4}
+$k$ & Calibration & Bucharest & Romania & Recall in A \\
+\midrule
+5 & Fixed-margin permutation & 1 & 35 & 0\% \\
+5 & Negative binomial & 0 & 0 & 0\% \\
+1,000 & Fixed-margin permutation & 0 & 0 & 87.5\% \\
+1,000 & Negative binomial & 0 & 0 & 87.5\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Negative-binomial counts have variance $\mu+\mu^2/k$. Bucharest's large expected count makes the extra term particularly large at $k=5$. The permutation scan gave one false alarm there at $k=5$ and none at $k=1{,}000$ in these simulations.
+
+Calibrating against negative-binomial panels with the known baseline and dispersion removed the false alarms at $k=5$, but both methods missed A. In practice I would estimate both parameters from pre-outbreak data before simulating the scan maxima.
+
+\question{6. How soon did the detectors find A?}
+From week 10, I used only data through the current week. EARS used weeks $t-10$ to $t-3$ ($z>3$). I updated Gi* ($z>3.09$) and the scan weekly, ending each scan window in the current week.
+
+\textbf{All three detected A in week 23, one week after onset.} The scan flagged 28 municipalities that week, Gi* flagged 11 and EARS flagged one.
+
+\noindent\includegraphics[width=\linewidth]{results/weekly_alarms.png}\par
+{\small\textbf{Figure 2.} Each cell counts municipalities flagged among the 30 in A. Blanks mean zero. The line marks onset in week 22. Earlier alarms are false positives.\par}
+
+\newpage
+\question{7. How does H3 cell size affect false alarms?}
+I binned the same 581,086 simulated events at three H3 resolutions. Only A was injected. I assigned cells with over half their events from A municipalities to the outbreak. I measured false alarms in cells with no events from A, counting every week including those with zero cases.
+
+After eight warm-up weeks, Gi* combined two weeks of residuals from each cell and its neighbours, using an exponentially weighted baseline ($\alpha=0.15$). At the fixed threshold of 3.09, false-alarm rates in weeks 8--29 rose from 0.37\% at H3 level 5 to 0.95\% at level 6 and 1.41\% at level 7.
+
+\begin{center}
+\includegraphics[width=.85\linewidth]{results/false_alarms.png}
+
+\begin{minipage}{.95\linewidth}\small
+\textbf{Figure 3.} Each point gives the percentage of cell-weeks outside A that triggered an alarm in weeks 16--29. Both curves use the same weeks so the difference at each cell size measures the effect of calibration. Smaller cells are on the left.
+\end{minipage}
+\end{center}
+
+The simulation generates shocks at municipal level. A fine grid splits a municipality across adjacent cells, so one shock can raise several neighbouring counts together. Gi* interprets that pattern as clustering. Coarser cells average over more independent shocks.
+
+\textbf{Calibration.} I flagged scores strictly above each grid's empirical 99.9th percentile for weeks 8--15. The alarm rates were 0.0892\%, 0.0989\% and 0.0999\%, all within the 0.1\% limit. The table compares false alarms in weeks 16--29 and recall (the share of A cell-weeks flagged) during weeks 22--29.
+
+\begin{center}\small
+\begin{tabular}{rrrrrrr}
+\toprule
+& & & \multicolumn{2}{c}{False alarm rate} & \multicolumn{2}{c}{Recall in A} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+H3 & Area (km$^2$) & Cutoff & Fixed & Tuned & Fixed & Tuned \\
+\midrule
+5 & 263.24 & 3.485 & 0.391\% & 0.155\% & 32.1\% & 26.8\% \\
+6 & 37.61 & 4.509 & 0.980\% & 0.113\% & 20.1\% & 6.1\% \\
+7 & 5.37 & 5.672 & 1.462\% & 0.112\% & 8.1\% & 2.5\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+After calibration, all three false-alarm rates fell but still exceeded 0.1\% on new data. The fixed threshold first detected A in weeks 23, 22 and 22 respectively. The tuned thresholds all detected A in week 23. Resolution 5 retained the highest recall, although A covered only 7 cells there, compared with 43 and 295 on the finer grids.
+
+\vfill
+{\footnotesize\textbf{Data and methods.} Municipal data from
+\href{https://doi.org/10.1016/j.spasta.2021.100558}{Cioban and Mare (2021)},
+\href{https://doi.org/10.1016/j.socscimed.2023.116305}{Petrovici et al. (2023)} and
+\href{https://doi.org/10.1007/s10182-024-00520-3}{Mare et al. (2024)}.
+I reconstructed the vaccination model and surveillance experiment from the course slides because the original Lab 2 and Lab 4 scripts were unavailable.}
+\end{document}
