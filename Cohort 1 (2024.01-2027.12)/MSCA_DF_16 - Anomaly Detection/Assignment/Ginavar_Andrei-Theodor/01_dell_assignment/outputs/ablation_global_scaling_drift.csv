@@ -1,0 +1,4 @@
+Family,Global_Z_PR_AUC,Global_Z_FAR_at_tau99,Global_Z_F1_at_tau99
+other,0.653,1.0,0.549
+valve1,0.82,1.0,0.557
+valve2,0.714,1.0,0.582

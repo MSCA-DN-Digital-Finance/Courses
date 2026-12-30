@@ -1,0 +1,4 @@
+H3_Res,Cell_Area_km2,N_Cells,ClusterA_Cells,Fixed_Tau,Fixed_FAR,Fixed_Recall_A,Fixed_First_Wk,Cal_Tau_w8_15,Cal_FAR_w16_29,Cal_Recall_A,Cal_First_Wk,Runtime_s
+5,252.9,983,5,3.09,0.0033,0.475,22,3.553,0.0009,0.225,23,0.4
+6,36.1,6404,43,3.09,0.0097,0.177,22,4.677,0.0006,0.064,23,0.6
+7,5.2,36218,290,3.09,0.0149,0.084,22,6.045,0.0008,0.031,22,1.9

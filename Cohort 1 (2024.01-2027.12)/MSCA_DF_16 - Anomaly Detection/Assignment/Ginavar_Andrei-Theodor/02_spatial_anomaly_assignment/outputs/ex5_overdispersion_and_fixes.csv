@@ -1,0 +1,6 @@
+k_overdisp,Method,PreShock_Alarm_Weeks_of_12,Bucharest_False_Alarm_Weeks,Total_False_UnitWeeks,ClusterA_Recall_w22_29
+5,Standard ST-Perm Scan,12,2,174,0.0
+5,Fix A: NB/Quasi-Poisson LLR (/phi),12,0,460,0.696
+5,Fix B: Pop Cap (exclude pop>200k),12,0,260,0.508
+25,Standard ST-Perm Scan,12,3,182,0.671
+1000,Standard ST-Perm Scan,0,0,34,0.5

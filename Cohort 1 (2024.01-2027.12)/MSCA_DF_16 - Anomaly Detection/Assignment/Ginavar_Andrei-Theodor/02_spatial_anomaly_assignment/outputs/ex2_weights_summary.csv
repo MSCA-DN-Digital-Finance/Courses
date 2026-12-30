@@ -1,0 +1,5 @@
+W_Matrix,Mean_Neighbors,High-High,Low-Low,High-Low,Low-High,Total_Outliers,Jaccard_vs_Queen
+Queen,5.88,129,112,8,7,15,1.0
+kNN-6,6.0,154,139,9,13,22,0.37
+kNN-10,10.0,287,400,35,38,73,0.189
+Dist-25km,27.64,507,802,137,171,308,0.045

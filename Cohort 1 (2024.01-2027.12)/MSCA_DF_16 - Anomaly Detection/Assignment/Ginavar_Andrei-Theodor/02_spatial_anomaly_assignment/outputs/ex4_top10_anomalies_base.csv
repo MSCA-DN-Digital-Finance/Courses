@@ -1,0 +1,11 @@
+siruta,atu,county,pop,vac_may,vac_oct,vac_change,z_base,z_with_lag,anom_base,anom_lag
+76111,Costache Negri,Galați,2727.0,8.36,40.23,31.869999999999997,6.67,13.82,True,True
+77601,Suhurlui,Galați,1398.0,5.72,8.3,2.580000000000001,-5.81,-1.48,True,False
+85877,Subcetate,Harghita,1775.0,14.54,41.8,27.259999999999998,5.71,10.73,True,True
+51662,Brebu Nou,Caraș-Severin,285.0,11.93,18.25,6.32,-5.52,-0.31,True,False
+6592,Rimetea,Alba,1013.0,38.8,47.19,8.39,4.98,-0.65,True,False
+151585,Poieni-Solca,Suceava,2176.0,2.94,6.07,3.1300000000000003,-4.69,-0.45,True,False
+180091,Racșa,Satu Mare,2988.0,3.82,9.0,5.18,-4.57,0.29,True,False
+159507,Pesac,Timiș,2358.0,5.0,8.61,3.6099999999999994,-4.47,-0.67,True,False
+115600,Băla,Mureș,655.0,15.11,35.27,20.160000000000004,4.38,7.01,True,True
+59416,Sic,Cluj,2294.0,25.37,35.05,9.679999999999996,4.33,0.75,True,False

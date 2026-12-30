@@ -1,0 +1,249 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\title{\textbf{Spatial and Spatio-Temporal Anomaly Detection on Romania's 3,181 ATUs}\\[4pt]
+\large Solutions to Exercises 1-7 (MSCA DIGITAL Cluj-Napoca Training Week)}
+
+\author{
+Andrei-Theodor Ginavar\\
+\small Bucharest University of Economic Studies (ASE Bucharest)\\
+\small MSCA Doctoral Network in Digital Finance (DIGITAL, IRP 15)
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report documents reproducible Python solutions (\texttt{run\_spatial\_exercises.py}, fixed \texttt{SEED = 2021}) to Exercises 1-7 from the MSCA DIGITAL \emph{Spatial and Spatio-Temporal Anomaly Detection} course, applied to Romania's 3,181 administrative-territorial units (ATUs / LAU2, 2021; Belbe et al., 2021). Across spatial, regression-based, spatio-temporal, and big-data (H3 + DuckDB) exercises, the same pattern repeats: standard null assumptions (too few permutations, raw small-population rates, Poisson scans under overdispersion, or fixed Gaussian thresholds on fine hexagons) produce heavy false-alarm inflation. Controlling multiple testing, applying Empirical Bayes smoothing, adjusting scans for overdispersion, and calibrating thresholds empirically isolate the real anomalies cleanly.
+\end{abstract}
+
+% ==============================================================================
+\section{Exercise 1: LISA Permutations ($M = 99, 999, 9{,}999$) and BH-FDR}
+
+Local Moran's $I$ (LISA) is run on fourth-wave COVID-19 incidence (\texttt{inc\_w4}, 20.10.2021) with row-standardized Queen contiguity weights (mean 5.88 neighbors, 0 islands) for $M \in \{99, 999, 9{,}999\}$ conditional permutations, comparing raw $p < 0.05$ against Benjamini-Hochberg FDR at $\alpha = 0.05$.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Exercise 1: LISA classifications on \texttt{inc\_w4} across permutation counts (raw vs.\ BH-FDR 5\%).}
+\begin{tabular}{rrlrrrrrr}
+\toprule
+$M$ & $p_{\min}$ & Correction & HH & LL & HL & LH & Total Sig. & Outliers (HL+LH) \\
+\midrule
+99 & 0.0100 & Raw ($p < 0.05$) & 284 & 428 & 47 & 43 & 802 & 90 \\
+99 & 0.0100 & BH-FDR (5\%) & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} \\
+999 & 0.0010 & Raw ($p < 0.05$) & 366 & 496 & 51 & 64 & 977 & 115 \\
+999 & 0.0010 & BH-FDR (5\%) & 115 & 85 & 5 & 6 & 211 & 11 \\
+9,999 & 0.0001 & Raw ($p < 0.05$) & 355 & 481 & 49 & 64 & 949 & 113 \\
+9,999 & 0.0001 & BH-FDR (5\%) & 129 & 112 & 8 & 7 & 256 & 15 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{../figures/ex1_lisa_permutations.png}
+\caption{Exercise 1: Significant LISA discoveries vs.\ permutation count $M$, raw vs.\ BH-FDR 5\%.}
+\end{figure}
+
+\paragraph{Why the minimum attainable $p$-value matters.}
+With $M$ permutations, the smallest possible pseudo-$p$-value is $p_{\min} = 1/(M+1)$. Under Benjamini-Hochberg across $n = 3{,}181$ ATUs at $\alpha = 0.05$, rank $k$ must satisfy $p_{(k)} \le k \cdot 0.05 / 3{,}181$. At $M = 99$, $p_{\min} = 0.01$, so a unit can pass BH only if at least $k \ge 0.01 \times 3{,}181 / 0.05 \approx 637$ units tie at $p = 0.01$. That never happens, so BH drops from 802 raw detections to \textbf{0}. Raising $M$ to 999 ($p_{\min} = 0.001$, needing $k \ge 64$) recovers 211 detections (11 outliers), and $M = 9{,}999$ ($p_{\min} = 0.0001$, needing $k \ge 7$) stabilizes the FDR set at 256 significant units (15 outliers).
+
+% ==============================================================================
+\section{Exercise 2: Spatial Weight Matrix Robustness}
+
+Queen contiguity is compared against $k$-NN ($k = 6, 10$) and a 25\,km Euclidean distance band (above the 23.2\,km no-island minimum, mean 27.6 neighbors), using LISA at $M = 9{,}999$ with BH-FDR 5\%.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Exercise 2: LISA (BH-FDR 5\%) across four spatial weight matrices $W$ and Jaccard overlap of spatial outliers (HL+LH) against Queen.}
+\begin{tabular}{lrrrrrrr}
+\toprule
+$W$ Matrix & Mean Nb. & HH & LL & HL & LH & Total Outliers & Jaccard vs.\ Queen \\
+\midrule
+Queen & 5.88 & 129 & 112 & 8 & 7 & 15 & 1.000 \\
+kNN-6 & 6.00 & 154 & 139 & 9 & 13 & 22 & 0.370 \\
+kNN-10 & 10.00 & 287 & 400 & 35 & 38 & 73 & 0.189 \\
+Dist-25km & 27.64 & 507 & 802 & 137 & 171 & 308 & 0.045 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\textwidth]{../figures/ex2_weights_robustness_map.png}
+\caption{Exercise 2: Spatial outlier (HL/LH) robustness across Queen, kNN-6, kNN-10, and Dist-25km.}
+\end{figure}
+
+As neighborhood size grows (5.88 $\to$ 27.64), the spatial lag averages over broader areas, lowering local lag variance and pushing the FDR outlier count from 15 to 308 (Jaccard overlap vs.\ Queen drops to 0.045). Exactly \textbf{10 spatial outliers} persist across \emph{all four} weight matrices: six High-Low units (\emph{Marpod} [Sibiu, 7.92], \emph{Giurgi\c{t}a} [Dolj, 7.71], \emph{Sichevi\c{t}a} [Cara\c{s}-Severin, 6.48], \emph{Vii\c{s}oara} [Boto\c{s}ani, 5.64], \emph{Boi\c{s}oara} [V\^alcea, 5.48], \emph{Logre\c{s}ti} [Gorj, 5.30]) and four Low-High units (\emph{Fundeni} [C\u{a}l\u{a}ra\c{s}i, 4.59], \emph{Brestov\u{a}\c{t}} [Timi\c{s}, 4.25], \emph{Luncoiu de Jos} [Hunedoara, 4.10], \emph{B\u{a}rbule\c{s}ti} [Ialomi\c{t}a, 1.58]).
+
+% ==============================================================================
+\section{Exercise 3: Empirical Bayes LISA vs.\ Raw Incidence LISA}
+
+Raw rates $r_i = c_i / P_i$ have variance proportional to $1/P_i$, so small communes frequently show up as High-Low spikes from sampling noise alone. Marshall (1991) global Empirical Bayes rates (\texttt{inc\_eb}) are computed and passed through the same LISA pipeline ($M=9{,}999$, BH-FDR 5\%).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Exercise 3: High-Low outliers disappearing vs.\ persisting under Marshall EB smoothing.}
+\begin{tabular}{lrrrrr}
+\toprule
+Group & Count & Median Pop. & Mean Pop. & Min Pop. & Max Pop. \\
+\midrule
+Raw High-Low (all) & 8 & 1,942 & 2,134 & 678 & 4,919 \\
+Disappeared under EB & 4 & 1,859 & 2,329 & 678 & 4,919 \\
+Persisted under EB & 4 & 1,942 & 1,939 & 957 & 2,915 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{../figures/ex3_eb_vs_raw_lisa.png}
+\caption{Exercise 3: EB shrinkage scatter (left) and $\log_{10}(\text{population})$ distributions of disappeared vs.\ persisted High-Low outliers (right).}
+\end{figure}
+
+Half of the raw High-Low outliers (\textbf{4 of 8}) drop out after small-sample shrinkage toward the national mean: \emph{Valea Salciei} (Buz\u{a}u, pop.\ 678, raw 6.24 $\to$ EB 6.74, NS), \emph{Boi\c{s}oara} (V\^alcea, pop.\ 1,211, 5.48 $\to$ 6.36, NS), \emph{Logre\c{s}ti} (Gorj, pop.\ 2,507, 5.30 $\to$ 5.58, shifts to Low-Low), and \emph{F\^ant\^anele} (Mure\c{s}, pop.\ 4,919, 7.38 $\to$ 7.38, NS). The smallest commune in the HL group (\emph{Valea Salciei}, 678 inhabitants) shrinks the most and loses significance immediately.
+
+% ==============================================================================
+\section{Exercise 4: Vaccination Model With vs.\ Without Temporal Lag \texttt{vac\_may}}
+
+OLS and 2SLS Spatial-Lag (\texttt{GM\_Lag}) models are fit for October vaccination uptake (\texttt{vac\_oct}) on 13 socio-economic covariates, first without and then with the May vaccination rate (\texttt{vac\_may}).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Exercise 4: Vaccination uptake models (\texttt{vac\_oct}) without vs.\ with temporal lag \texttt{vac\_may}.}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Model & OLS $R^2$ & OLS SD & OLS $I$ & SLag $R^2$ & $\hat{\rho}$ & SLag SD & SLag $I$ & $|z|>3$ \\
+\midrule
+Base (socio-economic) & 0.5306 & 4.966 & 0.4305 & 0.6610 & 0.3626 & 4.239 & 0.1977 & 37 \\
++ Temporal lag (\texttt{vac\_may}) & \textbf{0.9237} & \textbf{2.003} & 0.2238 & \textbf{0.9265} & \textbf{0.0648} & \textbf{1.965} & 0.1846 & 32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/ex4_vaccination_residuals_comparison.png}
+\caption{Exercise 4: Spatial-lag residual maps without (left) and with (right) temporal lag \texttt{vac\_may}.}
+\end{figure}
+
+\paragraph{Change in meaning of residual anomalies.}
+Adding \texttt{vac\_may} raises OLS $R^2$ from $0.531$ to $0.924$, halves residual standard deviation ($4.24 \to 1.97$ p.p.), and absorbs most of the spatial autocorrelation ($\hat{\rho}$ drops from $0.363$ to $0.065$). Only \textbf{8} of the $|z|>3$ anomalies overlap between the two specifications (residual correlation $r = 0.435$). Without \texttt{vac\_may}, residuals flag \emph{structural level anomalies} (ATUs whose October uptake sits far above or below socio-economic predictors). With \texttt{vac\_may}, residuals flag \emph{dynamic change anomalies}: communes that saw an unusual May-to-October surge (positive residuals, such as local drives) or stalled relative to their May baseline (negative residuals).
+
+% ==============================================================================
+\section{Exercise 5: Lab 4 Overdispersion ($k = 5, 25, 1{,}000$) and Fixes}
+
+On the Lab 4 30-week Negative-Binomial panel (Vaslui 30-unit Cluster A active in weeks 22-29 at $\mathrm{RR}=1.8$), the Kulldorff Space-Time Permutation Scan is tested across $k \in \{5, 25, 1{,}000\}$ over weeks 10-29 (12 pre-shock weeks and 8 shock weeks).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\caption{Exercise 5: Effect of NB overdispersion $k$ on Bucharest false alarms and Cluster A recall, plus two fixes at $k = 5$.}
+\begin{tabular}{rlrrrr}
+\toprule
+$k$ & Method & Pre-Shock Wks (/12) & Bucharest Wks & False Unit-Wks & Cluster A Recall \\
+\midrule
+1000 & Standard ST-Perm Scan & \textbf{0} & \textbf{0} & 34 & 0.500 \\
+25 & Standard ST-Perm Scan & 12 & 3 & 182 & 0.671 \\
+5 & Standard ST-Perm Scan & 12 & 2 & 174 & \textbf{0.000} \\
+\midrule
+5 & Fix A: NB/Quasi-Poisson LLR ($/\hat{\phi}$) & 12 & \textbf{0} & 460 & \textbf{0.696} \\
+5 & Fix B: Pop Cap (exclude $\text{pop} > 200\text{k}$) & 12 & \textbf{0} & 260 & \textbf{0.508} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\textwidth]{../figures/ex5_overdispersion_fixes.png}
+\caption{Exercise 5: False-alarm weeks (overall and Bucharest) across overdispersion $k$ and proposed fixes.}
+\end{figure}
+
+\paragraph{Variance scaling mechanism and fixes.}
+Under $\mathrm{NB}(\mu, k)$, count variance is $\mu + \mu^2 / k$. For Bucharest ($\text{pop} = 2.15\text{M}$), the quadratic term $\mu^2/k$ dominates the Poisson term $\mu$ at $k = 5$. Normal weekly swings in Bucharest and other large cities therefore produce large Poisson LLRs that take over the top scan window every week, pushing \textbf{Cluster A recall to 0.000}. At $k = 1{,}000$ (near-Poisson), pre-shock false alarms drop to 0 and Bucharest never triggers falsely. Both fixes at $k = 5$ remove Bucharest false alarms ($2 \to 0$) and recover Cluster A:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Fix A (NB / quasi-Poisson LLR deflation):} dividing each zone's LLR by its pre-alert empirical dispersion $\hat{\phi} = \max(s^2/\bar{y}, 1)$ restores Cluster A recall to \textbf{0.696}.
+  \item \textbf{Fix B (Population cap, $\text{pop} \le 200\text{k}$):} excluding large metros keeps high-population variance from masking rural outbreaks, restoring Cluster A recall to \textbf{0.508}.
+\end{itemize}
+
+% ==============================================================================
+\section{Exercise 6: Prospective Surveillance and Time to First Alarm (TTFA)}
+
+Lab 4 ($k = 25$) is converted into a strictly causal prospective pipeline (run week-by-week for $t = 8,\dots,29$ using only weeks $0\dots t$, no lookahead), recording Time to First Alarm (TTFA) relative to Cluster A onset at week 22.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Exercise 6: Prospective week-by-week surveillance performance (weeks 8-29, onset week 22).}
+\begin{tabular}{lrrrrrr}
+\toprule
+Prospective Method & First Alarm Wk & TTFA (wks) & Precision & Recall & F1 & False Alarms \\
+\midrule
+Prospective EARS-C2 & None & N/A & 0.000 & 0.000 & 0.000 & 319 \\
+Prospective Space-Time $G_i^*$ & 23 & 1.0 & 0.125 & 0.146 & 0.134 & 246 \\
+Prospective ST-Perm Scan & 23 & \textbf{1.0} & \textbf{0.454} & \textbf{0.671} & \textbf{0.541} & \textbf{194} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\textwidth]{../figures/ex6_prospective_ttfa.png}
+\caption{Exercise 6: Prospective weekly detection fraction inside Cluster A (onset at week 22).}
+\end{figure}
+
+Purely temporal EARS-C2 misses Cluster A completely (Recall 0.000, 319 false alarms) because a $1.8\times$ lift in a single small rural ATU is buried in local count noise. Pooling signal across neighboring ATUs allows both Prospective Space-Time $G_i^*$ and the Prospective ST-Permutation Scan to trigger by \textbf{week 23} ($\text{TTFA} = 1$ week), with the scan reaching $4\times$ higher F1 ($0.541$ vs.\ $0.134$) and fewer false alarms ($194$ vs.\ $246$).
+
+% ==============================================================================
+\section{Exercise 7: Spatial Big Data (H3 Resolutions 5, 6, 7) and Empirical Calibration}
+
+The simulated panel ($\mathrm{SCALE} = 2$, \textbf{578,002 point events}) is expanded into WGS84 coordinates, indexed with Uber H3 at resolutions 5, 6, and 7, aggregated via DuckDB SQL, and scored with streaming EWMA + Space-Time $G_i^*$. The fixed Gaussian threshold ($z > \Phi^{-1}(0.999) = 3.09$) is compared against an empirical threshold calibrated on pre-shock \textbf{weeks 8-15} to hold cell-week alarms to $\le 0.1\%$.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Exercise 7: Streaming H3 Space-Time $G_i^*$ across resolutions 5, 6, 7 under fixed ($z > 3.09$) vs.\ data-driven weeks 8-15 calibration ($\le 0.1\%$ FAR).}
+\begin{tabular}{rrrrrrrrrrrr}
+\toprule
+Res & Area (km$^2$) & Cells & Cl.A Cells & Fix $\tau$ & Fix FAR & Fix Rec.A & Fix Wk & Cal $\tau$ & Cal FAR & Cal Rec.A & Cal Wk \\
+\midrule
+5 & 252.9 & 983 & 5 & 3.090 & 0.0033 & 0.475 & 22 & 3.553 & \textbf{0.0009} & 0.225 & 23 \\
+6 & 36.1 & 6,404 & 43 & 3.090 & 0.0097 & 0.177 & 22 & 4.677 & \textbf{0.0006} & 0.064 & 23 \\
+7 & 5.2 & 36,218 & 290 & 3.090 & 0.0149 & 0.084 & 22 & 6.045 & \textbf{0.0008} & 0.031 & 22 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/ex7_h3_far_and_calibration.png}
+\caption{Exercise 7: False-alarm rate (left) and Cluster A recall (right) vs.\ H3 hexagon area, comparing fixed $z > 3.09$ against weeks 8-15 empirical calibration ($\le 0.1\%$ FAR).}
+\end{figure}
+
+\paragraph{Support-size (MAUP) effect and calibration takeaway.}
+Under the fixed threshold $z > 3.09$, the false-alarm rate rises as hexagons get smaller: from $0.33\%$ at res~5 ($252.9\,\text{km}^2$) to $0.97\%$ at res~6 ($36.1\,\text{km}^2$) and $1.49\%$ at res~7 ($5.2\,\text{km}^2$, nearly $15\times$ the nominal $0.1\%$ level). Over the same grid, Cluster A recall drops from $0.475$ to $0.084$. Two effects explain this: (1) fine res~7 hexagons split the 30-ATU Vaslui outbreak across 290 small cells with low counts per cell, lowering local signal-to-noise ratio; and (2) discrete, overdispersed residuals depart further from Gaussian tails in low-count cells, thickening the upper tail of $G_i^*$. Calibrating $\tau$ empirically on weeks 8-15 adjusts the cutoff to the observed tail ($3.55 \to 4.68 \to 6.05$), keeping held-out weeks 16-29 FAR below $0.1\%$ ($0.06\%$-$0.09\%$) at every resolution while still flagging Cluster A by week 22-23. Resolution 5 ($253\,\text{km}^2$, closest to the scale of a 30-ATU cluster) delivers the best calibrated recall ($0.225$) in $0.4$\,s.
+
+\end{document}

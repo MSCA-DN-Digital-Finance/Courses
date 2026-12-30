@@ -1,0 +1,16 @@
+geopandas>=0.14
+pyogrio
+shapely>=2.0
+pyproj
+pandas>=2.2
+numpy>=2.0
+scipy>=1.14
+matplotlib>=3.9
+mapclassify
+libpysal>=4.9
+esda>=2.5
+spreg>=1.4
+statsmodels>=0.14
+h3>=4.0
+duckdb>=1.0
+pyarrow

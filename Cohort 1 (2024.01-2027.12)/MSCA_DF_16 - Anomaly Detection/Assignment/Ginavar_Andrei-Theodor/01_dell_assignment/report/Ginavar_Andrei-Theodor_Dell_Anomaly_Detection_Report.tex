@@ -1,0 +1,305 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{enumitem}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\title{\textbf{Do Rolling-Window Features Beat Point-Wise Scoring on Collective Industrial Sensor Faults?}\\[4pt]
+\large An Evaluation on SKAB Under Baseline Drift and Asymmetric Error Costs}
+
+\author{
+Andrei-Theodor Ginavar\\
+\small Bucharest University of Economic Studies (ASE Bucharest)\\
+\small MSCA Doctoral Network in Digital Finance (DIGITAL, IRP 15)\\
+\small MSCA DIGITAL Cluj-Napoca Training Week, Dell Technologies Anomaly Detection Final Project
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Industrial sensor faults such as valve closures, pump cavitation, fluid leaks, and rotor imbalance occur over contiguous time intervals rather than isolated timestamps, making them collective anomalies. This report tests whether causal rolling-window features outperform point-wise scoring on the Skoltech Anomaly Benchmark (SKAB: 34 labeled fault runs plus one anomaly-free run across 8 sensors sampled at 1\,Hz). Four classical detectors are compared: Robust $L_2$ Z-score (baseline), Ledoit-Wolf Mahalanobis distance, Isolation Forest, and Local Outlier Factor (LOF, novelty mode). All detectors are trained strictly on normal data, thresholds are chosen on 14 chronologically earlier validation runs, and final metrics are reported on 20 later held-out test runs.
+
+First, an exploratory check shows large baseline shifts between February and March 2020 recording sessions. Fitting a global scaler on the anomaly-free file produces a $100\%$ false-alarm rate across all test families; causal 100-second startup calibration per run fixes this without label leakage. Second, window design decides whether windowing helps. A compact 8-dimensional 15-second causal rolling mean improves both top detectors (Isolation Forest PR-AUC $0.752 \to 0.774$, F1 $0.666 \to 0.677$; Mahalanobis PR-AUC $0.658 \to 0.671$). Expanding to 32 features over 30 seconds (adding rolling standard deviation, quantile spread, and first-difference roughness) reduces Isolation Forest PR-AUC to $0.582$ due to feature dilution and post-fault smearing. Third, under a 10:1 asymmetric cost ($C_{\mathrm{FN}} = 10 \times C_{\mathrm{FP}}$), validation-tuned cost thresholds cut expected held-out cost per 1,000\,s by $30$-$58\%$ and raise recall to $98.9$-$99.7\%$ with zero median delay, but push the false-alarm rate to $82$-$94\%$. The report ends with the main failure modes and practical fixes.
+\end{abstract}
+
+\section{Problem Formulation and Anomaly Type}
+\label{sec:problem}
+
+Pumps, valves, heat exchangers, and fluid loops are typically tracked by low-cost sensors measuring vibration, current, voltage, pressure, temperature, and flow. Error costs in this setting are asymmetric~\cite{taleb2012antifragile}: a false alarm costs a quick inspection, while a missed cavitation event or blocked valve can damage the pump and stop production.
+
+This study uses the Skoltech Anomaly Benchmark (SKAB)~\cite{katser2020skab} to test the question from the course brief:
+\begin{quote}
+\emph{Do causal rolling-window features beat scoring each reading on its own, and how do classical detectors trade off detection delay, false alarms, and asymmetric error costs?}
+\end{quote}
+
+\paragraph{Anomaly type: collective anomalies.}
+Following Chandola et al.~\cite{chandola2009anomaly}, faults in SKAB are \textbf{collective anomalies}. A single 1-second reading of pressure or vibration can look normal on its own, or spike briefly from sensor noise. A real physical fault (closing an inlet or outlet valve, rotor imbalance, or draining the tank until cavitation) shows up as a sustained, joint shift across multiple sensors lasting tens to hundreds of seconds. Point-wise detectors score each timestamp $x_t \in \mathbb{R}^8$ alone and ignore time persistence. Causal window detectors aggregate past readings over $[t-W+1, t]$. Windowing also has costs: longer windows smooth out sensor noise, but add onset delay, smear the anomaly score into the recovery period after the fault ends, and can dilute tree or distance models when too many extra summary statistics are added.
+
+\section{Data, Baseline Drift, and Leakage-Free Split}
+\label{sec:data}
+
+\subsection{Dataset Description}
+SKAB~\cite{katser2020skab} comes from a water-circulation testbed with $d = 8$ sensors logged at 1\,Hz: \texttt{Accelerometer1RMS}, \texttt{Accelerometer2RMS}, \texttt{Current}, \texttt{Pressure}, \texttt{Temperature}, \texttt{Thermocouple}, \texttt{Voltage}, and \texttt{Volume Flow RateRMS}. The dataset has 35 CSV files and 46,806 total rows (13,067 labeled anomalous):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{\texttt{anomaly-free}} (1 run, 9,405 rows, 2020-02-08 13:30-16:16): normal operation with no faults.
+  \item \textbf{\texttt{other}} (14 runs, 14,757 rows, 2020-02-08 and 2020-03-01): fluid leaks and additions, five rotor-imbalance profiles (sharp, linear, step, Dirac, exponential), tank draining to cavitation, two-phase inlet flow, and heated water supply.
+  \item \textbf{\texttt{valve1}} (16 runs, 18,160 rows, 2020-03-09 10:14-15:34): closing the valve at the pump inlet.
+  \item \textbf{\texttt{valve2}} (4 runs, 4,312 rows, 2020-03-09 15:56-17:14): closing the valve at the pump outlet.
+\end{itemize}
+Each fault file includes binary ground-truth \texttt{anomaly} and \texttt{changepoint} columns. Across all 34 fault runs, the earliest fault starts at $t = 104$\,s (median onset $t = 572$\,s), so every run begins with at least 100 seconds of normal operation.
+
+\subsection{Between-Session Baseline Drift}
+Comparing normal-period medians across dates shows a clear regime shift between recording sessions. On 2020-02-08 (\texttt{anomaly-free} and \texttt{other}), the testbed ran at higher load (\texttt{Volume Flow RateRMS} $\approx 125.7$, \texttt{Current} $\approx 2.54$\,A, \texttt{Temperature} $\approx 89.4^\circ$C, \texttt{Accelerometer1RMS} $\approx 0.213$). On 2020-03-09 (\texttt{valve1} and \texttt{valve2}), the baseline sat much lower (\texttt{Volume Flow RateRMS} $\approx 32.0$, \texttt{Current} $\approx 0.99$\,A, \texttt{Temperature} $\approx 69.0^\circ$C, \texttt{Accelerometer1RMS} $\approx 0.027$).
+
+This is common on real industrial equipment after recalibration or setpoint changes. As shown in Section~\ref{sec:ablation}, standardizing everything against \texttt{anomaly-free.csv} breaks thresholding completely on later sessions. To handle this without label leakage, each run $r$ is calibrated causally on its own first $W_0 = 100$ seconds:
+\[
+  \hat{\mu}_r = \mathrm{median}(X_{r, 0:100}), \qquad
+  \hat{\sigma}_r = \max\bigl(1.4826\,\mathrm{MAD}(X_{r, 0:100}),\; \mathrm{SD}(X_{r, 0:100}),\; 10^{-3}\bigr),
+\]
+producing $Z_{r,t} = (X_{r,t} - \hat{\mu}_r)/\hat{\sigma}_r$. All scoring and evaluation start strictly at $t \ge 100$.
+
+\subsection{Chronological Train / Validation / Test Split}
+The split is strictly chronological with no threshold leakage:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Normal-only training set (8,100 rows):} \texttt{anomaly-free.csv} is cut into nine non-overlapping 1,000-second segments. Each segment gets the same 100-second causal startup calibration, leaving $9 \times 900 = 8{,}100$ post-warmup rows. All detectors are fit only on these normal rows.
+  \item \textbf{Validation set (14 earlier runs, 14,562 post-warmup rows):} the chronologically earliest runs in each family (\texttt{other}: 6, \texttt{valve1}: 6, \texttt{valve2}: 2), used only to pick thresholds.
+  \item \textbf{Held-out test set (20 later runs, 19,439 post-warmup rows):} the later runs in each family (\texttt{other}: 8, \texttt{valve1}: 10, \texttt{valve2}: 2), untouched until final evaluation.
+\end{enumerate}
+
+\section{Methods: Features, Detectors, and Threshold Rules}
+\label{sec:methods}
+
+\subsection{Three Causal Feature Sets}
+To separate the effect of temporal smoothing from feature expansion, three strictly causal feature sets are tested:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Point-wise (8d):} the startup-standardized vector $Z_{r,t} \in \mathbb{R}^8$ at time $t$.
+  \item \textbf{Compact Mean-15s (8d):} the trailing 15-second causal rolling mean $\bar{Z}_{r,t}^{(15)} = \frac{1}{15}\sum_{j=0}^{14} Z_{r,t-j} \in \mathbb{R}^8$. This keeps the original 8 dimensions while filtering out 1\,Hz jitter.
+  \item \textbf{Full Stats-30s (32d):} four trailing 30-second causal statistics per sensor: rolling mean, rolling standard deviation, 90th-to-10th quantile spread, and mean absolute first difference ($4 \times 8 = 32$ features).
+\end{enumerate}
+
+\subsection{Four Classical Detectors}
+Every detector is fit on the normal training rows (clipped at $\pm 15\sigma$ during fitting to keep covariance estimates stable) with fixed seed \texttt{SEED = 42}:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Robust Z-score (baseline):} root-mean-square magnitude across standardized features, $s_Z(x) = \sqrt{\frac{1}{p}\sum_{j=1}^p \tilde{x}_j^2}$, using median/MAD scaling fit on normal training segments.
+  \item \textbf{Ledoit-Wolf Mahalanobis distance:} shrunk quadratic distance $s_M(x) = \sqrt{(x - \hat{\mu})^\top \hat{\Sigma}_{\mathrm{LW}}^{-1}(x - \hat{\mu})}$~\cite{ledoit2004well}, designed to flag broken cross-sensor relationships (for example, pressure rising while flow drops).
+  \item \textbf{Isolation Forest:} 200 trees (\texttt{max\_samples=1024}, \texttt{random\_state=42})~\cite{liu2008isolation}, where shorter average isolation paths indicate anomalies.
+  \item \textbf{Local Outlier Factor (LOF, novelty mode):} $k$-NN local density ratio (\texttt{n\_neighbors=35}, \texttt{novelty=True})~\cite{breunig2000lof}.
+\end{enumerate}
+
+\subsection{Threshold Selection: Standard F1 vs.\ 10:1 Asymmetric Cost}
+For each of the $3 \times 4 = 12$ feature-detector pairs, 400 candidate thresholds are scanned on the validation set and two operating points are frozen before touching the test runs:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Val F1-opt ($\tau^*_{\mathrm{F1}}$):} maximizes point-wise F1 on validation.
+  \item \textbf{Val Taleb 10:1 ($\tau^*_{\mathrm{cost}}$):} minimizes expected asymmetric cost per 1,000\,s,
+  \[
+    \mathrm{Cost}_{1\mathrm{k}} = \frac{1000}{N}\bigl(1 \cdot \mathrm{FP} + 10 \cdot \mathrm{FN}\bigr),
+  \]
+  where missing one second of an active fault costs $10\times$ as much as one second of false alarm.
+\end{itemize}
+Held-out test results report threshold-free ranking (PR-AUC, ROC-AUC), thresholded metrics (F1, Precision, Recall, False Alarm Rate FAR, Cost/1k), and event-level behavior (Event Recall across the 20 test runs and Median Detection Delay in seconds from fault onset).
+
+\section{Experimental Results}
+\label{sec:results}
+
+\subsection{Ablation: Failure of Global Scaling Under Regime Drift}
+\label{sec:ablation}
+
+Table~\ref{tab:ablation} checks what happens when a global median/MAD Robust Z-score is fit on \texttt{anomaly-free.csv} and evaluated on the 20 test runs using its 99th-percentile training threshold ($\tau_{99}$).
+
+\begin{table}[H]
+\centering
+\caption{Global scaling ablation on the 20 held-out test runs. Fitting a global scaler on \texttt{anomaly-free.csv} (2020-02-08) gives $\mathrm{FAR} = 1.000$ in every test family because later sessions start from different baseline levels.}
+\label{tab:ablation}
+\begin{tabular}{lccc}
+\toprule
+Fault Family & Global Z PR-AUC & Global Z FAR at $\tau_{99}$ & Global Z F1 at $\tau_{99}$ \\
+\midrule
+\texttt{other}  & 0.653 & \textbf{1.000} & 0.549 \\
+\texttt{valve1} & 0.820 & \textbf{1.000} & 0.557 \\
+\texttt{valve2} & 0.714 & \textbf{1.000} & 0.582 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ranking within a family (PR-AUC) still looks reasonable, but the threshold is unusable: $\mathrm{FAR} = 1.000$ across all three families because normal readings in March sit far outside the February baseline. Causal 100-second startup calibration removes this failure.
+
+\subsection{Main 3$\times$4 Comparison: Point-Wise vs.\ Compact Mean vs.\ Full Window}
+
+Table~\ref{tab:main} and Figure~\ref{fig:bar} summarize held-out test performance across all 20 test runs (19,439 timestamps).
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Held-out test results across 20 chronological test runs (19,439 timestamps). Thresholds $\tau$ are tuned only on the 14 earlier validation runs. Best PR-AUC, F1, Precision, Recall, lowest FAR, and lowest Cost/1k are in bold.}
+\label{tab:main}
+\begin{tabular}{lllrrrrrrrrr}
+\toprule
+Features & Detector & Policy & PR-AUC & ROC-AUC & F1 & Prec & Rec & FAR & Cost/1k & Delay (s) & Ev.Rec \\
+\midrule
+Point-wise (8d) & Robust Z-score & Val F1-opt & 0.658 & 0.766 & 0.636 & 0.581 & 0.702 & 0.317 & 1343.2 & 3.0 & 1.00 \\
+Point-wise (8d) & Robust Z-score & Taleb 10:1 & 0.658 & 0.766 & 0.589 & 0.420 & 0.987 & 0.856 & 577.1 & 0.0 & 1.00 \\
+Point-wise (8d) & Mahalanobis (LW) & Val F1-opt & 0.658 & 0.773 & 0.654 & 0.598 & 0.722 & 0.304 & 1259.8 & 5.0 & 1.00 \\
+Point-wise (8d) & Mahalanobis (LW) & Taleb 10:1 & 0.658 & 0.773 & 0.575 & 0.405 & 0.993 & 0.917 & 589.8 & 0.0 & 1.00 \\
+Point-wise (8d) & Isolation Forest & Val F1-opt & 0.752 & 0.813 & 0.666 & 0.558 & 0.824 & 0.410 & 929.2 & 0.0 & 1.00 \\
+Point-wise (8d) & Isolation Forest & Taleb 10:1 & 0.752 & 0.813 & 0.575 & 0.404 & 0.994 & 0.920 & 587.7 & 0.0 & 1.00 \\
+Point-wise (8d) & LOF (novelty) & Val F1-opt & 0.586 & 0.716 & 0.610 & 0.515 & 0.750 & 0.444 & 1237.2 & 0.5 & 1.00 \\
+Point-wise (8d) & LOF (novelty) & Taleb 10:1 & 0.586 & 0.716 & 0.570 & 0.400 & 0.996 & 0.939 & 591.0 & 0.0 & 1.00 \\
+\midrule
+Mean-15s (8d) & Robust Z-score & Val F1-opt & 0.652 & 0.764 & 0.635 & 0.579 & 0.703 & 0.321 & 1341.6 & 8.0 & 1.00 \\
+Mean-15s (8d) & Robust Z-score & Taleb 10:1 & 0.652 & 0.764 & 0.580 & 0.409 & 0.997 & 0.904 & 568.6 & 0.0 & 1.00 \\
+Mean-15s (8d) & Mahalanobis (LW) & Val F1-opt & 0.671 & 0.782 & 0.661 & \textbf{0.610} & 0.723 & \textbf{0.291} & 1246.5 & 15.0 & 1.00 \\
+Mean-15s (8d) & Mahalanobis (LW) & Taleb 10:1 & 0.671 & 0.782 & 0.590 & 0.420 & 0.989 & 0.855 & 568.7 & 0.0 & 1.00 \\
+Mean-15s (8d) & Isolation Forest & Val F1-opt & \textbf{0.774} & \textbf{0.830} & \textbf{0.677} & 0.560 & 0.857 & 0.423 & 811.8 & 7.5 & 1.00 \\
+Mean-15s (8d) & Isolation Forest & Taleb 10:1 & \textbf{0.774} & \textbf{0.830} & 0.578 & 0.407 & \textbf{0.997} & 0.911 & 570.3 & 0.0 & 1.00 \\
+Mean-15s (8d) & LOF (novelty) & Val F1-opt & 0.545 & 0.694 & 0.587 & 0.509 & 0.693 & 0.420 & 1441.3 & 6.0 & 1.00 \\
+Mean-15s (8d) & LOF (novelty) & Taleb 10:1 & 0.545 & 0.694 & 0.569 & 0.399 & 0.993 & 0.940 & 605.9 & 0.0 & 1.00 \\
+\midrule
+Window-30s (32d) & Robust Z-score & Val F1-opt & 0.640 & 0.744 & 0.610 & 0.526 & 0.727 & 0.412 & 1305.0 & 1.5 & 1.00 \\
+Window-30s (32d) & Robust Z-score & Taleb 10:1 & 0.640 & 0.744 & 0.615 & 0.459 & 0.934 & 0.691 & 679.1 & 0.0 & 1.00 \\
+Window-30s (32d) & Mahalanobis (LW) & Val F1-opt & 0.652 & 0.756 & 0.621 & 0.563 & 0.693 & 0.338 & 1392.9 & 6.0 & 1.00 \\
+Window-30s (32d) & Mahalanobis (LW) & Taleb 10:1 & 0.652 & 0.756 & 0.599 & 0.430 & 0.987 & 0.823 & \textbf{554.5} & 0.0 & 1.00 \\
+Window-30s (32d) & Isolation Forest & Val F1-opt & 0.582 & 0.687 & 0.551 & 0.526 & 0.578 & 0.326 & 1828.1 & 3.5 & 1.00 \\
+Window-30s (32d) & Isolation Forest & Taleb 10:1 & 0.582 & 0.687 & 0.572 & 0.402 & 0.990 & 0.924 & 604.7 & 0.0 & 1.00 \\
+Window-30s (32d) & LOF (novelty) & Val F1-opt & 0.614 & 0.734 & 0.588 & 0.539 & 0.647 & 0.347 & 1573.9 & 4.0 & 1.00 \\
+Window-30s (32d) & LOF (novelty) & Taleb 10:1 & 0.614 & 0.734 & 0.593 & 0.423 & 0.990 & 0.848 & 558.9 & 0.0 & 1.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/fig1_point_vs_window.png}
+\caption{Held-out test PR-AUC (left) and validation-tuned F1 (right) for Point-wise (8d), Compact Mean-15s (8d), and Full Stats-30s (32d) across all four detectors.}
+\label{fig:bar}
+\end{figure}
+
+Three practical results stand out:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Compact windowing helps:} Replacing raw 1\,Hz points with a 15-second causal rolling mean (\texttt{Mean-15s}, 8d) improves both top detectors. Isolation Forest rises from $0.752$ to $0.774$ PR-AUC ($0.813 \to 0.830$ ROC-AUC, $0.666 \to 0.677$ F1) and lowers F1-threshold cost by $12.6\%$ ($929.2 \to 811.8$). Mahalanobis rises from $0.658$ to $0.671$ PR-AUC ($0.654 \to 0.661$ F1) and gives the lowest FAR ($0.291$) and highest precision ($0.610$).
+  \item \textbf{32-dimensional windowing hurts:} Expanding to 32 features over 30 seconds (\texttt{Window-30s}) drops Isolation Forest PR-AUC from $0.774$ to $0.582$ (F1 $0.677 \to 0.551$). Isolation Forest selects split features uniformly at random, so adding 24 noisy dispersion and first-difference channels dilutes the cleaner mean-shift channels. A 30-second trailing window also keeps scores elevated after the valve reopens, adding false positives during recovery. Only LOF improves slightly in PR-AUC ($0.586 \to 0.614$), because local density responds to variance bursts.
+  \item \textbf{Smoothing adds onset delay:} \texttt{Mean-15s} increases median detection delay from $0.0$\,s to $7.5$\,s for Isolation Forest (half the window width) and from $5.0$\,s to $15.0$\,s for Mahalanobis. All detectors reach $100\%$ event recall across the 20 test runs.
+\end{enumerate}
+
+\subsection{Example Held-Out Timeline and Fault-Family Breakdown}
+
+Figure~\ref{fig:timeline} shows \texttt{valve1/10.csv} (a held-out inlet-valve closure run). Point-wise Isolation Forest spikes during normal operation and dips briefly during the fault. \texttt{Mean-15s} removes most of the 1\,Hz noise so the score stays above the validation threshold throughout the fault, with a short ramp-up at onset and ramp-down at recovery.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{../figures/fig3_example_run_timeline.png}
+\caption{Held-out test run \texttt{valve1/10.csv}: startup-standardized flow and pressure (top), Point-wise Isolation Forest score (middle), and Compact Mean-15s Isolation Forest score (bottom). Red shaded intervals mark ground-truth faults.}
+\label{fig:timeline}
+\end{figure}
+
+Table~\ref{tab:family} and Figure~\ref{fig:heatmap} break down \texttt{Mean-15s} performance by fault family.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Held-out test results by fault family for Compact \texttt{Mean-15s (8d)} at validation F1-optimal thresholds.}
+\label{tab:family}
+\begin{tabular}{llcccc}
+\toprule
+Detector & Family & PR-AUC & F1 & Recall & FAR \\
+\midrule
+Isolation Forest & \texttt{valve1} (inlet, 10 runs) & 0.820 & 0.679 & 0.873 & 0.440 \\
+Isolation Forest & \texttt{valve2} (outlet, 2 runs) & \textbf{0.865} & \textbf{0.756} & 0.805 & 0.226 \\
+Isolation Forest & \texttt{other} (leaks/rotor/cav., 8 runs) & 0.692 & 0.656 & 0.847 & 0.449 \\
+\midrule
+Mahalanobis (LW) & \texttt{valve1} & 0.637 & 0.683 & 0.875 & 0.431 \\
+Mahalanobis (LW) & \texttt{valve2} & 0.568 & 0.610 & 0.563 & 0.198 \\
+Mahalanobis (LW) & \texttt{other} & \textbf{0.760} & 0.629 & 0.544 & \textbf{0.112} \\
+\midrule
+Robust Z-score & \texttt{valve1} & 0.607 & 0.680 & 0.884 & 0.451 \\
+Robust Z-score & \texttt{valve2} & 0.533 & 0.563 & 0.558 & 0.296 \\
+Robust Z-score & \texttt{other} & 0.727 & 0.558 & 0.475 & 0.140 \\
+\midrule
+LOF (novelty) & \texttt{valve1} & 0.488 & 0.595 & 0.796 & 0.554 \\
+LOF (novelty) & \texttt{valve2} & 0.401 & 0.268 & 0.235 & 0.364 \\
+LOF (novelty) & \texttt{other} & 0.714 & 0.650 & 0.673 & 0.242 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{../figures/fig4_family_heatmap.png}
+\caption{Held-out test PR-AUC by fault family and detector for Compact \texttt{Mean-15s (8d)}.}
+\label{fig:heatmap}
+\end{figure}
+
+Performance splits clearly by fault type:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Isolation Forest leads on valve closures} (\texttt{valve1} PR-AUC $0.820$, \texttt{valve2} PR-AUC $0.865$, F1 $0.756$), where axis-aligned shifts in flow and pressure separate faults cleanly.
+  \item \textbf{Mahalanobis leads on \texttt{other} faults} (PR-AUC $0.760$, FAR $0.112$ vs.\ Isolation Forest $0.692$, FAR $0.449$). Gradual leaks, rotor imbalance, and cavitation break linear cross-sensor correlations (such as vibration against current) before individual sensors cross marginal bounds.
+  \item \textbf{LOF fails on \texttt{valve2}} (PR-AUC $0.401$, Recall $0.235$). Under slow outlet-valve closures, the averaged trajectory drifts into a sparse region where $k$-NN local reachability density loses contrast.
+\end{itemize}
+
+\subsection{Asymmetric Error Cost Analysis (10:1 Ratio)}
+
+Figure~\ref{fig:cost} compares expected cost per 1,000\,s on \texttt{Mean-15s} under F1-optimal thresholds versus validation-tuned 10:1 cost thresholds.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\textwidth]{../figures/fig2_taleb_asymmetric_cost.png}
+\caption{Held-out expected asymmetric cost ($C_{\mathrm{FN}} = 10 \times C_{\mathrm{FP}}$) per 1,000\,s on Compact \texttt{Mean-15s (8d)}. Cost-tuned thresholds reduce expected cost by $30$-$58\%$.}
+\label{fig:cost}
+\end{figure}
+
+F1 treats false positives and false negatives equally, leaving $14$-$30\%$ of fault seconds missed and yielding costs of $811.8$-$1{,}441.3$ per 1,000\,s. Switching to the 10:1 threshold cuts cost to $568.6$-$605.9$ (a $30$-$58\%$ drop), raises recall to $98.9$-$99.7\%$, and brings median delay to $0.0$\,s. The downside is severe: because the base anomaly rate in SKAB is high ($\approx 38\%$ of post-warmup rows), a 10:1 ratio makes the cost-minimizing threshold flag $85$-$94\%$ of normal rows (FAR $0.855$-$0.940$). In a real plant, operators would ignore an alarm that stays on almost continuously. Cost-sensitive thresholding therefore cannot fix weak score separation on its own; it needs either cleaner features or a persistence filter (alarming only after $k$ consecutive exceedances).
+
+\section{Limitations and Next Steps}
+\label{sec:limits}
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+  \item \textbf{Within-run thermal drift inflates FAR:} Even after 100-second startup calibration, water temperature and thermocouple readings drift upward over 20-minute runs as the pump warms the loop. This slow trend drives most of the residual FAR ($0.29$-$0.44$ at F1-opt) in the second half of each run. \emph{Next step:} replace fixed startup calibration with a slow robust EWMA baseline ($\alpha \approx 0.005$) gated so flagged readings do not enter the baseline update.
+  \item \textbf{Point-wise F1 penalizes window recovery:} Scoring collective faults strictly at 1\,Hz penalizes window models during the 7-15\,s tail after a fault ends. \emph{Next step:} pair point-wise PR-AUC with range-based precision/recall~\cite{tatbul2018precision} and NAB time-weighted scores.
+  \item \textbf{Simple two-detector combination:} Isolation Forest is strongest on valve closures (\texttt{valve1/2}), while Ledoit-Wolf Mahalanobis is strongest on \texttt{other} faults with $4\times$ lower FAR ($0.112$ vs.\ $0.449$). \emph{Next step:} combine \texttt{Mean-15s} Isolation Forest and Mahalanobis via rank averaging or a calibrated maximum, followed by a 5-second persistence rule to cut transient false alarms without hurting event recall.
+  \item \textbf{Healthy-startup assumption:} Calibrating on the first 100\,s assumes every run begins fault-free. On 24/7 machinery, this must be replaced by a rolling historical normal buffer checked against maintenance logs.
+\end{enumerate}
+
+\paragraph{Reproducibility and Reuse.}
+The script (\texttt{run\_skab\_study.py}, \texttt{SEED = 42}), \texttt{requirements.txt}, and the full SKAB CSV files are included in the zip archive and reproduce all tables and figures in under 25\,seconds on a laptop CPU. The pipeline follows the five-stage workflow (\emph{Explore $\to$ Prepare $\to$ Score $\to$ Threshold $\to$ Evaluate}) from the Dell Technologies module (Eduard Stan, Oana S\^irbu, Luiza Ciucu, MSCA DIGITAL Cluj-Napoca, Nov 2026). AI assistance (Antigravity / Gemini) was used for boilerplate code, LaTeX formatting, and editing; all modeling choices, diagnostics, and outputs were run and verified locally.
+
+\begin{thebibliography}{9}
+\bibitem{katser2020skab}
+I.~D. Katser and V.~O. Kozitsin, ``Skoltech Anomaly Benchmark (SKAB),'' Kaggle / GitHub repository \url{https://github.com/waico/SKAB}, 2020.
+
+\bibitem{chandola2009anomaly}
+V.~Chandola, A.~Banerjee, and V.~Kumar, ``Anomaly detection: A survey,'' \emph{ACM Computing Surveys}, vol.~41, no.~3, pp.~1-58, 2009.
+
+\bibitem{liu2008isolation}
+F.~T. Liu, K.~M. Ting, and Z.-H. Zhou, ``Isolation forest,'' in \emph{Proc.\ IEEE International Conference on Data Mining (ICDM)}, 2008, pp.~413-422.
+
+\bibitem{ledoit2004well}
+O.~Ledoit and M.~Wolf, ``A well-conditioned estimator for large-dimensional covariance matrices,'' \emph{Journal of Multivariate Analysis}, vol.~88, no.~2, pp.~365-411, 2004.
+
+\bibitem{breunig2000lof}
+M.~M. Breunig, H.-P. Kriegel, R.~T. Ng, and J.~Sander, ``LOF: Identifying density-based local outliers,'' in \emph{Proc.\ ACM SIGMOD}, 2000, pp.~93-104.
+
+\bibitem{tatbul2018precision}
+N.~Tatbul, T.~J. Lee, S.~Zdonik, M.~Alam, and J.~Gottschlich, ``Precision and recall for time series,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol.~31, 2018.
+
+\bibitem{taleb2012antifragile}
+N.~N. Taleb, \emph{Antifragile: Things That Gain from Disorder}. New York: Random House, 2012.
+\end{thebibliography}
+
+\end{document}
